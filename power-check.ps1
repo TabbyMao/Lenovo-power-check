@@ -71,6 +71,8 @@ $RunMap = @(
   @{Run='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'; Ap='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'},
   @{Run='HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'; Ap='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32'}
 )
+$UsbSub = '2a737441-1930-4402-8d77-b2bebba308a3'; $UsbSet = '48e6b7a6-50f5-4782-a5d4-53bb8f07e226'
+$IdxKey = 'HKLM:\SOFTWARE\Microsoft\Windows Search\Gather\Windows\SystemIndex'
 $GamePat = '\\steam\.exe|lghub|epicgameslauncher|battle\.net|eadesktop|origin\.exe|upc\.exe|galaxyclient|razer|overwolf|wallpaper32|wallpaper64'
 function Get-GameStartups {
   foreach($m in $RunMap){
@@ -152,6 +154,33 @@ $Items = @(
             if($v -ge 2){ Res ok $n[$v] } else { Res bad $n[$v] } };
     Change='电池模式下合盖改为休眠（插电合盖不变）';
     Backup={ Get-DC SUB_BUTTONS LIDACTION }; Fix={ Set-DC SUB_BUTTONS LIDACTION 2 }; Restore={ param($o) Set-DC SUB_BUTTONS LIDACTION $o } },
+
+ @{ Id='pcie'; Title='用电池时 PCIe 链路节能'; Target='最大节能（让独显、硬盘等空闲时进入低功耗）';
+    Check={ $v = Get-DC SUB_PCIEXPRESS ASPM; $n=@{0='关闭';1='中等节能';2='最大节能'}
+            if($v -eq $null){ Res na '读不到' } elseif($v -eq 2){ Res ok $n[$v] } else { Res bad $n[$v] } };
+    Change='电池模式下把 PCI Express 链路状态电源管理设为"最大节能"（插电不变）';
+    Backup={ Get-DC SUB_PCIEXPRESS ASPM }; Fix={ Set-DC SUB_PCIEXPRESS ASPM 2 }; Restore={ param($o) Set-DC SUB_PCIEXPRESS ASPM $o } },
+
+ @{ Id='usbsus'; Title='用电池时 USB 选择性暂停'; Target='开启（空闲的 USB 设备自动休眠）';
+    Check={ $v = Get-DC $UsbSub $UsbSet; if($v -eq $null){ Res na '读不到' } elseif($v -eq 1){ Res ok '已开启' } else { Res bad '关闭' } };
+    Change='电池模式下开启 USB 选择性暂停（插电不变；如果拔电时某个 USB 设备偶尔断开，点"恢复"即可）';
+    Backup={ Get-DC $UsbSub $UsbSet }; Fix={ Set-DC $UsbSub $UsbSet 1 }; Restore={ param($o) Set-DC $UsbSub $UsbSet $o } },
+
+ @{ Id='index'; Title='搜索索引遵守电源模式'; Target='开启（用电池 / 节能时暂停建立索引）';
+    Check={ $v = (Get-ItemProperty $IdxKey -Name RespectPowerModes).RespectPowerModes; if($v -eq 1){ Res ok '已开启' } else { Res bad '关闭（用电池时也会在后台建索引）' } };
+    Change='Windows 搜索在用电池、节能模式时暂停建立索引（设置 > 隐私和安全性 > 搜索 Windows 里的同一个开关）';
+    Backup={ $v = (Get-ItemProperty $IdxKey -Name RespectPowerModes).RespectPowerModes; $(if($v -eq $null){''}else{[int]$v}) };
+    Fix={ Set-ItemProperty -Path $IdxKey -Name RespectPowerModes -Value 1 -Type DWord };
+    Restore={ param($o) if("$o" -eq ''){ Remove-ItemProperty -Path $IdxKey -Name RespectPowerModes } else { Set-ItemProperty -Path $IdxKey -Name RespectPowerModes -Value ([int]$o) -Type DWord } } },
+
+ @{ Id='cabc'; Title='根据内容调节亮度'; Target='"仅使用电池时"开启';
+    Check={ Res manual '脚本检测不到，做完请勾选' };
+    Manual='设置 > 系统 > 屏幕 > 亮度 展开 > 根据显示的内容更改亮度（Change brightness based on content）> 选"仅使用电池时 / On battery only"。' },
+
+ @{ Id='bgapps'; Title='后台常驻的小程序'; Target='Phone Link、小组件等不用就关';
+    Check={ $n = @(Get-Process PhoneExperienceHost, Widgets, WidgetService | Select-Object -ExpandProperty ProcessName -Unique)
+            if($n.Count -eq 0){ Res ok '没有在运行' } else { Res bad ('在运行：' + ($n -join '、')) } };
+    Manual='Phone Link：打开它 > 设置 > 关闭"开机时启动/与 Windows 一起启动"。小组件：任务栏右键 > 任务栏设置 > 关闭"小组件"。' },
 
  @{ Id='startup'; Title='游戏 / 灯光软件开机自启'; Target='不自启，要玩游戏时再打开';
     Check={ $on = @(Get-GameStartups | Where-Object On); if($on.Count -eq 0){ Res ok '没有' } else { Res bad ('会自启：' + (($on | ForEach-Object Name) -join '、')) } };
